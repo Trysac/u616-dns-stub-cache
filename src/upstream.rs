@@ -5,7 +5,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::types::{RecordType, ResolveError, Response};
 use crate::wire::{decode_response, encode_query};
@@ -78,8 +78,23 @@ impl Upstream for UdpUpstream {
             .map_err(|e| io_error(&e))?;
         socket.connect(self.addr).map_err(|e| io_error(&e))?;
         socket.send(&packet).map_err(|e| io_error(&e))?;
+        // One deadline for the whole query: a discarded reply does not restart the wait.
+        let deadline = Instant::now() + self.timeout;
         let mut buf = [0u8; 4096];
-        let len = socket.recv(&mut buf).map_err(|e| io_error(&e))?;
-        decode_response(&buf[..len], id, name, rtype)
+        loop {
+            let len = socket.recv(&mut buf).map_err(|e| io_error(&e))?;
+            match decode_response(&buf[..len], id, name, rtype) {
+                Err(ResolveError::IdMismatch) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(ResolveError::Timeout);
+                    }
+                    socket
+                        .set_read_timeout(Some(remaining))
+                        .map_err(|e| io_error(&e))?;
+                }
+                result => return result,
+            }
+        }
     }
 }

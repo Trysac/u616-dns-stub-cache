@@ -2,7 +2,7 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // Its own import group: rustfmt sorts imports within a group, and the crate name varies per repository.
 use dns_stub_cache::{
@@ -111,9 +111,53 @@ fn decodes_a_real_answer() {
     assert_eq!(response.soa, None);
 }
 
+/// Receives one query, then sends `replies` in order, `pace` apart, from the same socket.
+fn scripted(replies: Vec<Reply>, pace: Duration) -> (SocketAddr, JoinHandle<()>) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let addr = socket.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        if let Ok((len, from)) = socket.recv_from(&mut buf) {
+            let query = buf[..len].to_vec();
+            for reply in replies {
+                thread::sleep(pace);
+                let _ = socket.send_to(&reply(&query), from);
+            }
+        }
+    });
+    (addr, handle)
+}
+
 #[test]
-fn rejects_an_answer_with_another_id() {
-    assert_eq!(query(other_id), Err(ResolveError::IdMismatch));
+fn off_id_replies_are_discarded_until_the_valid_one() {
+    let replies: Vec<Reply> = vec![other_id as Reply, other_id, good];
+    let (addr, handle) = scripted(replies, Duration::from_millis(20));
+    let upstream = UdpUpstream::new(addr).with_timeout(Duration::from_secs(2));
+    let result = upstream.query("example.com", RecordType::A);
+    handle.join().unwrap();
+    let response = result.expect("the valid answer after the discarded ones");
+    assert_eq!(response.records[0].data, vec![192, 0, 2, 1]);
+    assert_eq!(response.records[0].ttl, 300);
+}
+
+#[test]
+fn only_off_id_replies_time_out_without_extending_the_wait() {
+    // Twenty off-id replies, 50 ms apart: about 1 s of traffic against a 300 ms timeout.
+    let replies: Vec<Reply> = vec![other_id as Reply; 20];
+    let (addr, handle) = scripted(replies, Duration::from_millis(50));
+    let upstream = UdpUpstream::new(addr).with_timeout(Duration::from_millis(300));
+    let started = Instant::now();
+    let result = upstream.query("example.com", RecordType::A);
+    let waited = started.elapsed();
+    handle.join().unwrap();
+    assert_eq!(result, Err(ResolveError::Timeout));
+    assert!(
+        waited < Duration::from_millis(900),
+        "waited {waited:?}, the timeout is 300 ms"
+    );
 }
 
 #[test]
