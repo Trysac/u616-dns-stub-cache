@@ -9,4 +9,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add `StubCache`: a TTL-aware DNS stub cache with negative caching (RFC 2308), single-flight misses, prefetch, serve-stale (RFC 8767), LRU eviction, statistics and a `UdpUpstream` with a built-in DNS codec.
 - Initial project structure from the factory utility template.
