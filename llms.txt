@@ -1,0 +1,16 @@
+# dns-stub-cache
+
+> Caches DNS answers in front of an upstream resolver, honours TTL, merges equal queries and refreshes popular names before they expire Rust crate `trysac-dns-stub-cache`, library `dns_stub_cache`, MIT licensed,
+> Rust >= 1.88 (edition 2024), standard library only.
+
+## Docs
+
+- [README](README.md): problem, install, usage example
+- [AGENTS](AGENTS.md): commands, folder map, conventions, limits
+- [Architecture](docs/ARCHITECTURE.md): shape of the crate and its public API
+- [Testing](docs/TESTING.md): how to run and extend the tests
+
+## Optional
+
+- [Stack](docs/STACK.md): tools used and discarded
+- [Changelog](CHANGELOG.md): release history
